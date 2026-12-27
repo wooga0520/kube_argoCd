@@ -1,0 +1,26 @@
+# Pod가 자기 순번을 계산하려면 같은 네임스페이스의 Pod 목록을 읽을 수 있어야 한다.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: whoami-pod
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: whoami-pod
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: whoami-pod
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: whoami-pod
+subjects:
+  - kind: ServiceAccount
+    name: whoami-pod

@@ -1,0 +1,57 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    paths: ["app/**", ".github/workflows/build.yaml"] # k8s/ 변경만 있으면 빌드하지 않는다
+  workflow_dispatch:
+
+permissions:
+  contents: write # 이미지 태그 커밋
+  packages: write # GHCR push
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 테스트
+        run: docker run --rm -v "$PWD/app:/src" -w /src golang:1.27-alpine go test ./...
+
+      - name: 이미지 이름과 태그 결정
+        run: |
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+          echo "TAG=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: app
+          push: true
+          provenance: false
+          build-args: APP_VERSION=${{ env.TAG }}
+          tags: ${{ env.IMAGE }}:${{ env.TAG }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+
+      - name: 매니페스트의 이미지 태그 갱신
+        run: |
+          sed -i -E \
+            -e "s|(newName: ).*|\1${IMAGE}|" \
+            -e "s|(newTag: ).*|\1\"${TAG}\"|" k8s/kustomization.yaml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add k8s/kustomization.yaml
+          git diff --cached --quiet && exit 0
+          git commit -m "deploy: ${TAG}"
+          git pull --rebase origin main
+          git push

@@ -1,0 +1,100 @@
+# whoami-pod
+
+접속하면 "3개 중 2번째 Pod"처럼 요청을 받은 Pod의 순번을 보여주는 WAS. GitHub → ArgoCD로 배포한다.
+
+```
+git push (app/)
+  → GitHub Actions: 테스트 → 이미지 빌드 → ghcr.io push → k8s/kustomization.yaml 태그 커밋
+  → ArgoCD(클러스터 안): Git 변경 감지 → 클러스터에 적용
+```
+
+클러스터가 GitHub를 보러 나가는 방식이라, 공인 IP나 인바운드 포트 개방이 필요 없다.
+
+| 경로 | 내용 |
+|---|---|
+| `app/` | Go WAS, Dockerfile |
+| `k8s/` | Deployment, Service, RBAC (ArgoCD가 보는 폴더) |
+| `argocd/application.yaml` | ArgoCD에 등록할 앱 |
+| `.github/workflows/build.yaml` | 이미지 빌드와 태그 갱신 |
+
+## 배포 순서
+
+### 1. GitHub에 올리기
+
+GitHub에서 **public** 저장소 `whoami-pod`를 빈 상태로 만든 뒤:
+
+```bash
+sed -i 's/YOUR_GITHUB_ID/본인아이디/' argocd/application.yaml
+git init -b main
+git add .
+git commit -m "init"
+git remote add origin https://github.com/본인아이디/whoami-pod.git
+git push -u origin main
+```
+
+Actions 탭에서 build가 초록색이 되고 `deploy: xxxxxxx` 커밋이 생길 때까지 기다린다.
+
+### 2. 이미지를 public으로
+
+GitHub 프로필 → Packages → `whoami-pod` → Package settings에서 visibility를 확인하고, private이면 Public으로 바꾼다.
+private이면 클러스터에서 `ImagePullBackOff`가 난다. (private을 유지하려면 `imagePullSecrets`가 필요하다.)
+
+### 3. 단일 노드 taint 제거
+
+kubeadm은 컨트롤 플레인에 일반 Pod를 띄우지 않는다. 워커가 없다면 풀어야 한다.
+
+```bash
+kubectl taint nodes --all node-role.kubernetes.io/control-plane-
+```
+
+### 4. ArgoCD 설치
+
+```bash
+kubectl create namespace argocd
+kubectl apply -n argocd --server-side --force-conflicts \
+  -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+kubectl -n argocd wait --for=condition=Available deploy --all --timeout=300s
+```
+
+UI 접속 (id는 `admin`):
+
+```bash
+kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
+kubectl -n argocd port-forward svc/argocd-server 8443:443
+# https://localhost:8443
+```
+
+### 5. 앱 등록
+
+```bash
+kubectl apply -f argocd/application.yaml
+kubectl -n argocd get application whoami-pod
+kubectl -n whoami get pods -o wide
+```
+
+`http://<노드IP>:30080`으로 접속한다. 노드에 직접 닿지 않으면 게이트웨이를 거쳐 터널을 연다.
+
+```bash
+ssh -L 30080:<노드IP>:30080 <게이트웨이>
+# http://localhost:30080
+```
+
+## 해볼 만한 실험
+
+```bash
+# 어떤 Pod가 응답하는지 30번 확인
+for i in $(seq 30); do curl -s http://<노드IP>:30080/api/whoami | grep -o '"index":[0-9]*' | head -1; done | sort | uniq -c
+
+# Pod를 지우면 새 Pod가 마지막 순번으로 들어온다
+kubectl -n whoami delete pod <이름>
+
+# 직접 늘려도 ArgoCD(selfHeal)가 Git에 적힌 3개로 되돌린다
+kubectl -n whoami scale deploy/whoami-pod --replicas=5
+```
+
+실제로 늘리려면 `k8s/deployment.yaml`의 `replicas`를 고쳐서 push한다. ArgoCD는 기본 설정에서 몇 분 간격으로 Git을 확인하며, UI의 Refresh로 바로 반영할 수 있다.
+Actions가 태그를 커밋하므로 다음 push 전에는 `git pull --rebase`를 먼저 한다.
+
+## 순번의 의미
+
+Deployment의 Pod에는 원래 순번이 없다. 이 앱은 ServiceAccount 권한으로 같은 라벨의 Pod 목록을 조회해 생성 시각순(같으면 이름순)으로 번호를 매긴다. 그래서 Pod가 교체되면 번호도 바뀐다. `app-0`, `app-1`처럼 고정된 번호가 필요하면 StatefulSet을 쓴다.

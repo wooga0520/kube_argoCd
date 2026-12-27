@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{if .Index}}{{.Index}}번째 Pod{{else}}whoami-pod{{end}}</title>
+<style>
+  :root { color-scheme: light dark; --line: light-dark(#d5d9df, #3a4049); --sub: light-dark(#5b6470, #a0a9b5); --accent: light-dark(#1f5fd0, #7fb0ff); }
+  body { font: 16px/1.6 system-ui, sans-serif; max-width: 720px; margin: 0 auto; padding: 48px 20px; }
+  h1 { font-size: 40px; line-height: 1.2; margin: 0 0 8px; }
+  h1 b { color: var(--accent); }
+  p { margin: 0 0 24px; color: var(--sub); overflow-wrap: anywhere; }
+  .wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; margin-bottom: 24px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--sub); font-weight: 500; font-size: 14px; }
+  tr.me td { color: var(--accent); font-weight: 600; }
+  button { font: inherit; padding: 8px 16px; cursor: pointer; }
+</style>
+</head>
+<body>
+<h1>{{if .Index}}{{.Total}}개 중 <b>{{.Index}}번째</b> Pod{{else}}순번을 알 수 없음{{end}}</h1>
+<p>{{.Pod}}{{if .IP}} · {{.IP}}{{end}}{{if .Node}} · 노드 {{.Node}}{{end}} · 버전 {{.Version}}{{if .Error}}<br>{{.Error}}{{end}}</p>
+
+{{if .Pods}}
+<div class="wrap"><table>
+  <thead><tr><th>순번</th><th>이름</th><th>IP</th><th>상태</th><th>받은 요청</th></tr></thead>
+  <tbody>
+  {{range .Pods}}<tr{{if .Me}} class="me"{{end}}><td>{{.Index}}</td><td>{{.Name}}</td><td>{{.IP}}</td><td>{{.Phase}}</td><td data-pod="{{.Name}}">0</td></tr>
+  {{end}}</tbody>
+</table></div>
+<button id="go">요청 30번 보내보기</button>
+<script>
+  const btn = document.getElementById('go');
+  btn.onclick = async () => {
+    btn.disabled = true;
+    for (let i = 0; i < 30; i++) {
+      try {
+        const r = await (await fetch('/api/whoami', { cache: 'no-store' })).json();
+        const cell = document.querySelector(`[data-pod="${CSS.escape(r.pod)}"]`);
+        if (!cell) { location.reload(); return; } // Pod 구성이 바뀜
+        cell.textContent = Number(cell.textContent) + 1;
+      } catch { /* Pod 교체 중 끊긴 요청은 건너뜀 */ }
+    }
+    btn.disabled = false;
+  };
+</script>
+{{end}}
+</body>
+</html>
