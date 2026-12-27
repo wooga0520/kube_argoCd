@@ -6,8 +6,8 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/YOUR_GITHUB_ID/whoami-pod.git
-    targetRevision: main
+    repoURL: https://github.com/wooga0520/kube_argoCd.git
+    targetRevision: master
     path: k8s
   destination:
     server: https://kubernetes.default.svc

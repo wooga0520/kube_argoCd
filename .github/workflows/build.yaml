@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches: [main]
+    branches: [master]
     paths: ["app/**", ".github/workflows/build.yaml"] # k8s/ 변경만 있으면 빌드하지 않는다
   workflow_dispatch:
 
@@ -53,5 +53,5 @@ jobs:
           git add k8s/kustomization.yaml
           git diff --cached --quiet && exit 0
           git commit -m "deploy: ${TAG}"
-          git pull --rebase origin main
+          git pull --rebase origin master
           git push
