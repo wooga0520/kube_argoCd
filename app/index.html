@@ -5,43 +5,124 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{if .Index}}{{.Index}}번째 Pod{{else}}whoami-pod{{end}}</title>
 <style>
-  :root { color-scheme: light dark; --line: light-dark(#d5d9df, #3a4049); --sub: light-dark(#5b6470, #a0a9b5); --accent: light-dark(#1f5fd0, #7fb0ff); }
-  body { font: 16px/1.6 system-ui, sans-serif; max-width: 720px; margin: 0 auto; padding: 48px 20px; }
-  h1 { font-size: 40px; line-height: 1.2; margin: 0 0 8px; }
-  h1 b { color: var(--accent); }
-  p { margin: 0 0 24px; color: var(--sub); overflow-wrap: anywhere; }
-  .wrap { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; margin-bottom: 24px; font-variant-numeric: tabular-nums; }
-  th, td { text-align: left; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
-  th { color: var(--sub); font-weight: 500; font-size: 14px; }
-  tr.me td { color: var(--accent); font-weight: 600; }
-  button { font: inherit; padding: 8px 16px; cursor: pointer; }
+  /* 외부 폰트나 스크립트를 쓰지 않는다. 터널로만 접속되는 환경에서도 그대로 떠야 한다. */
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#2558c9, #0c1c42);
+    --ink: light-dark(#fff, #e6eeff);
+    --sub: light-dark(#dce7ff, #a9bde8);
+    --line: light-dark(#6e93e6, #2f4579);
+    --me-bg: light-dark(#fff, #bcd2ff);
+    --me-ink: light-dark(#173c93, #0c1c42);
+    --warn: #ffd84d;
+    --gutter: max(16px, 4vw);
+  }
+  * { box-sizing: border-box; min-width: 0; }
+  body {
+    margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column;
+    background: var(--bg); color: var(--ink);
+    font: 16px/1.55 Pretendard, system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    word-break: keep-all; font-variant-numeric: tabular-nums;
+  }
+  header { padding: clamp(28px, 5vw, 56px) var(--gutter) 28px; }
+  h1 { margin: 0; font-size: clamp(36px, 6vw, 64px); line-height: 1.1; letter-spacing: -.02em; }
+  dl { display: flex; flex-wrap: wrap; gap: 12px 36px; margin: 24px 0 0; }
+  dt { color: var(--sub); font-size: 14px; }
+  dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .error { margin: 20px 0 0; padding: 12px 16px; max-width: 70ch; border: 1px solid var(--warn); border-radius: 6px; overflow-wrap: anywhere; }
+
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 0 var(--gutter) 28px; }
+  button, .again {
+    font: inherit; font-weight: 600; min-height: 44px; padding: 9px 18px; border-radius: 6px;
+    border: 1px solid var(--ink); background: none; color: var(--ink); text-decoration: none; cursor: pointer;
+  }
+  #go { background: var(--ink); color: var(--bg); }
+  button:hover, .again:hover { text-decoration: underline; text-underline-offset: 4px; }
+  button:disabled { opacity: .65; cursor: progress; text-decoration: none; }
+  :focus-visible { outline: 3px solid var(--warn); outline-offset: 3px; }
+  #status { margin: 0; color: var(--sub); }
+
+  .pods {
+    flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line);
+  }
+  .pods li {
+    display: flex; flex-direction: column; gap: 16px; padding: 24px var(--gutter) 32px;
+    box-shadow: 1px 0 var(--line), 0 1px var(--line);
+  }
+  .pods .me { background: var(--me-bg); color: var(--me-ink); --sub: var(--me-ink); }
+  .num { font-size: clamp(88px, 13vw, 176px); font-weight: 800; line-height: .9; letter-spacing: -.05em; }
+  .name { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .meta { margin: 0; color: var(--sub); font-size: 14px; }
+  .wait { color: var(--warn); font-weight: 600; }
+  .count { margin: 0; }
+  .count b { font-size: 24px; }
+  .dots { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 5px; min-height: 12px; }
+  .dots i { width: 12px; height: 12px; border-radius: 50%; background: currentColor; animation: drop .25s ease-out; }
+  @keyframes drop { from { transform: translateY(-14px); opacity: 0; } }
+
+  @media (max-width: 640px) {
+    .pods { grid-template-columns: minmax(0, 1fr); }
+    .pods li { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px 16px; padding-block: 20px; align-content: start; }
+    .num { font-size: 64px; grid-row: 1 / span 3; }
+    .pods li > :not(.num) { grid-column: 2; }
+  }
+  @media (prefers-reduced-motion: reduce) { .dots i { animation: none; } }
 </style>
 </head>
 <body>
-<h1>{{if .Index}}{{.Total}}개 중 <b>{{.Index}}번째</b> Pod{{else}}순번을 알 수 없음{{end}}</h1>
-<p>{{.Pod}}{{if .IP}} · {{.IP}}{{end}}{{if .Node}} · 노드 {{.Node}}{{end}} · 버전 {{.Version}}{{if .Error}}<br>{{.Error}}{{end}}</p>
+<header>
+  <h1>{{if .Index}}{{.Total}}개 중 {{.Index}}번째 Pod{{else}}순번을 알 수 없음{{end}}</h1>
+  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+  <dl>
+    <div><dt>응답한 Pod</dt><dd>{{.Pod}}</dd></div>
+    {{if .IP}}<div><dt>IP</dt><dd>{{.IP}}</dd></div>{{end}}
+    {{if .Node}}<div><dt>노드</dt><dd>{{.Node}}</dd></div>{{end}}
+    <div><dt>버전</dt><dd>{{.Version}}</dd></div>
+  </dl>
+</header>
+
+<div class="actions">
+  {{if .Pods}}<button id="go">요청 30번 보내기</button>{{end}}
+  <a class="again" href="/">다시 접속</a>
+  {{if .Pods}}<p id="status" role="status">번호는 Pod가 생성된 순서입니다.</p>{{end}}
+</div>
 
 {{if .Pods}}
-<div class="wrap"><table>
-  <thead><tr><th>순번</th><th>이름</th><th>IP</th><th>상태</th><th>받은 요청</th></tr></thead>
-  <tbody>
-  {{range .Pods}}<tr{{if .Me}} class="me"{{end}}><td>{{.Index}}</td><td>{{.Name}}</td><td>{{.IP}}</td><td>{{.Phase}}</td><td data-pod="{{.Name}}">0</td></tr>
-  {{end}}</tbody>
-</table></div>
-<button id="go">요청 30번 보내보기</button>
+<ol class="pods">
+  {{range .Pods}}<li{{if .Me}} class="me" aria-current="true"{{end}} data-pod="{{.Name}}">
+    <span class="num">{{.Index}}</span>
+    <div>
+      <p class="name">{{.Name}}</p>
+      <p class="meta">{{if .IP}}{{.IP}}{{else}}IP 없음{{end}} · <span{{if ne .Phase "Running"}} class="wait"{{end}}>{{.Phase}}</span></p>
+    </div>
+    <p class="count">받은 요청 <b>0</b></p>
+    <div class="dots" aria-hidden="true"></div>
+  </li>
+  {{end}}</ol>
 <script>
   const btn = document.getElementById('go');
+  const status = document.getElementById('status');
+  const pods = new Map([...document.querySelectorAll('[data-pod]')].map(el => [el.dataset.pod, el]));
+  const TOTAL = 30;
+
   btn.onclick = async () => {
     btn.disabled = true;
-    for (let i = 0; i < 30; i++) {
+    status.textContent = '요청을 보내는 중입니다.';
+    let failed = 0;
+    for (let i = 0; i < TOTAL; i++) {
       try {
         const r = await (await fetch('/api/whoami', { cache: 'no-store' })).json();
-        const cell = document.querySelector(`[data-pod="${CSS.escape(r.pod)}"]`);
-        if (!cell) { location.reload(); return; } // Pod 구성이 바뀜
-        cell.textContent = Number(cell.textContent) + 1;
-      } catch { /* Pod 교체 중 끊긴 요청은 건너뜀 */ }
+        const el = pods.get(r.pod);
+        if (!el) { location.reload(); return; } // Pod 구성이 바뀜
+        const count = el.querySelector('.count b');
+        count.textContent = Number(count.textContent) + 1;
+        el.querySelector('.dots').append(document.createElement('i'));
+      } catch { failed++; } // Pod 교체 중 끊긴 요청
     }
+    status.textContent = failed
+      ? '요청 ' + TOTAL + '번 중 ' + failed + '번은 응답을 받지 못했습니다.'
+      : '요청 ' + TOTAL + '번이 모두 응답을 받았습니다.';
     btn.disabled = false;
   };
 </script>
