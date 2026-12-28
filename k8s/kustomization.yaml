@@ -5,6 +5,7 @@ resources:
   - rbac.yaml
   - deployment.yaml
   - service.yaml
+  - hpa.yaml
 # GitHub Actions가 빌드할 때마다 아래 newName/newTag를 갱신해서 커밋한다.
 images:
   - name: whoami-pod

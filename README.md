@@ -13,7 +13,7 @@ git push (app/)
 | 경로 | 내용 |
 |---|---|
 | `app/` | Go WAS, Dockerfile |
-| `k8s/` | Deployment, Service, RBAC (ArgoCD가 보는 폴더) |
+| `k8s/` | Deployment, Service, RBAC, HPA (ArgoCD가 보는 폴더) |
 | `argocd/application.yaml` | ArgoCD에 등록할 앱 |
 | `.github/workflows/build.yaml` | 이미지 빌드와 태그 갱신 |
 
@@ -64,7 +64,19 @@ kubectl -n argocd port-forward svc/argocd-server 8443:443
 # https://localhost:8443
 ```
 
-### 5. 앱 등록
+### 5. metrics-server 설치
+
+HPA가 CPU 사용률을 읽으려면 필요하다. `kubectl top nodes`가 이미 동작하면 건너뛴다.
+
+```bash
+kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+# kubeadm 기본 설정은 kubelet 인증서가 자체 서명이라 검증을 꺼야 한다 (실습용)
+kubectl -n kube-system patch deploy metrics-server --type=json \
+  -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+kubectl top nodes
+```
+
+### 6. 앱 등록
 
 ```bash
 kubectl apply -f argocd/application.yaml
@@ -88,11 +100,14 @@ for i in $(seq 30); do curl -s http://<노드IP>:30080/api/whoami | grep -o '"in
 # Pod를 지우면 새 Pod가 마지막 순번으로 들어온다
 kubectl -n whoami delete pod <이름>
 
-# 직접 늘려도 ArgoCD(selfHeal)가 Git에 적힌 3개로 되돌린다
-kubectl -n whoami scale deploy/whoami-pod --replicas=5
+# 부하를 주면 HPA가 Pod를 늘리고, 멈추면 2분 뒤부터 30초에 1개씩 3개까지 삭제한다
+kubectl -n whoami run load --image=busybox:1.37 --restart=Never -- \
+  sh -c 'while true; do wget -qO- http://whoami-pod/api/whoami >/dev/null; done'
+kubectl -n whoami get hpa whoami-hpa -w
+kubectl -n whoami delete pod load   # 부하 중지
 ```
 
-실제로 늘리려면 `k8s/deployment.yaml`의 `replicas`를 고쳐서 push한다. ArgoCD는 기본 설정에서 몇 분 간격으로 Git을 확인하며, UI의 Refresh로 바로 반영할 수 있다.
+개수 범위를 바꾸려면 `k8s/hpa.yaml`의 `minReplicas`와 `maxReplicas`를 고쳐서 push한다. ArgoCD는 기본 설정에서 몇 분 간격으로 Git을 확인하며, UI의 Refresh로 바로 반영할 수 있다.
 Actions가 태그를 커밋하므로 다음 push 전에는 `git pull --rebase`를 먼저 한다.
 
 ## 순번의 의미

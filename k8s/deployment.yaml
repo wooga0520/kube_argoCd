@@ -3,7 +3,7 @@ kind: Deployment
 metadata:
   name: whoami-pod
 spec:
-  replicas: 3
+  # replicas는 적지 않는다. 개수는 hpa.yaml이 정하며, 여기 적으면 ArgoCD(selfHeal)가 HPA의 조정을 되돌린다.
   selector:
     matchLabels:
       app: whoami-pod
