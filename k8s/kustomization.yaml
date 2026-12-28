@@ -9,4 +9,4 @@ resources:
 images:
   - name: whoami-pod
     newName: ghcr.io/wooga0520/kube_argocd
-    newTag: "50d9a56"
+    newTag: "64efa28"
