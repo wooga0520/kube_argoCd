@@ -91,6 +91,14 @@ ssh -L 30080:<노드IP>:30080 <게이트웨이>
 # http://localhost:30080
 ```
 
+## 화면에서 HPA 확인하기
+
+"초당 요청"과 "시간(초)"을 정하고 **트래픽 보내기**를 누르면 초당 응답 수와 Pod 개수가 그래프로 그려진다. 초당 요청은 보내는 중에도 바꿀 수 있다.
+
+- HPA는 CPU 평균을 보고 움직이므로 1분 이상 보내야 한다. 늘어나지 않으면 초당 요청을 올린다.
+- 트래픽이 끝나도 5초마다 Pod 개수를 확인하므로, 화면을 열어 두면 줄어드는 과정도 보인다.
+- 요청마다 쿠버네티스 API로 Pod 목록을 조회한다. 초당 요청을 올리면 API 서버 부하도 같이 늘어난다.
+
 ## 해볼 만한 실험
 
 ```bash
@@ -100,6 +108,7 @@ for i in $(seq 30); do curl -s http://<노드IP>:30080/api/whoami | grep -o '"in
 # Pod를 지우면 새 Pod가 마지막 순번으로 들어온다
 kubectl -n whoami delete pod <이름>
 
+# 화면의 "트래픽 보내기" 대신 클러스터 안에서 부하를 줄 수도 있다.
 # 부하를 주면 HPA가 Pod를 늘리고, 멈추면 2분 뒤부터 30초에 1개씩 3개까지 삭제한다
 kubectl -n whoami run load --image=busybox:1.37 --restart=Never -- \
   sh -c 'while true; do wget -qO- http://whoami-pod/api/whoami >/dev/null; done'
