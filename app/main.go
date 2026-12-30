@@ -21,6 +21,7 @@ import (
 	"os/signal"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -73,6 +74,14 @@ type server struct {
 	apiURL    string
 	tokenFile string
 	client    *http.Client
+
+	loadURL string        // 부하 테스트 요청을 보낼 주소
+	bursts  chan struct{} // 동시에 처리하는 burst 수 제한
+
+	mu       sync.Mutex // 아래 캐시 보호
+	cached   []Pod
+	cacheErr error
+	cachedAt time.Time
 }
 
 func env(key, fallback string) string {
@@ -92,6 +101,8 @@ func newServer() (*server, error) {
 		selector:  env("POD_SELECTOR", "app=whoami-pod"),
 		version:   env("APP_VERSION", "dev"),
 		tokenFile: saDir + "/token",
+		loadURL:   env("LOAD_TARGET", "http://whoami-pod") + "/api/hit",
+		bursts:    make(chan struct{}, maxBursts),
 	}
 	host := os.Getenv("KUBERNETES_SERVICE_HOST")
 	if host == "" {
@@ -144,6 +155,21 @@ func (s *server) listPods(ctx context.Context) ([]Pod, error) {
 	return rank(list, s.pod), nil
 }
 
+// pods는 Pod 목록을 1초 동안 재사용한다. 부하를 줄 때 쿠버네티스 API 서버까지 같은 양의 요청을 받지 않게 한다.
+func (s *server) pods() ([]Pod, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cachedAt.IsZero() || time.Since(s.cachedAt) > time.Second {
+		// 결과를 여러 요청이 나눠 쓰므로 특정 요청이 끊겨도 취소되지 않게 한다. 제한 시간은 client에 있다.
+		s.cached, s.cacheErr = s.listPods(context.Background())
+		s.cachedAt = time.Now()
+		if s.cacheErr != nil {
+			log.Printf("pod 목록 조회 실패: %v", s.cacheErr)
+		}
+	}
+	return s.cached, s.cacheErr
+}
+
 // rank는 종료된 Pod와 종료 중인 Pod를 빼고 생성 순서대로 1번부터 번호를 매긴다.
 // 단, 나 자신은 종료 중이어도 응답하고 있으므로 포함한다.
 func rank(list podList, me string) []Pod {
@@ -171,11 +197,10 @@ func rank(list podList, me string) []Pod {
 	return pods
 }
 
-func (s *server) info(ctx context.Context) Info {
+func (s *server) info() Info {
 	in := Info{Pod: s.pod, IP: s.ip, Node: s.node, Version: s.version, Pods: []Pod{}}
-	pods, err := s.listPods(ctx)
+	pods, err := s.pods()
 	if err != nil {
-		log.Printf("pod 목록 조회 실패: %v", err)
 		in.Error = err.Error()
 		return in
 	}
@@ -195,13 +220,19 @@ func (s *server) routes() http.Handler {
 	})
 	mux.HandleFunc("GET /api/whoami", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Connection", "close")
 		w.Header().Set("Cache-Control", "no-store")
-		json.NewEncoder(w).Encode(s.info(r.Context()))
+		json.NewEncoder(w).Encode(s.info())
 	})
+	mux.HandleFunc("GET /api/hit", s.handleHit)
+	mux.HandleFunc("POST /api/burst", s.handleBurst)
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		// Service는 TCP 연결 단위로 Pod를 고른다. 연결을 재사용하면 새로고침해도
+		// 계속 같은 Pod만 나오므로 이 데모에서는 응답할 때마다 끊는다.
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Connection", "close")
 		w.Header().Set("Cache-Control", "no-store")
-		if err := page.Execute(w, s.info(r.Context())); err != nil {
+		if err := page.Execute(w, s.info()); err != nil {
 			log.Printf("렌더링 실패: %v", err)
 		}
 	})
@@ -214,9 +245,6 @@ func main() {
 		log.Fatal(err)
 	}
 	srv := &http.Server{Addr: ":" + env("PORT", "8080"), Handler: s.routes(), ReadHeaderTimeout: 5 * time.Second}
-	// Service는 TCP 연결 단위로 Pod를 고른다. keep-alive를 켜두면 새로고침해도
-	// 같은 연결을 재사용해 계속 같은 Pod만 나오므로 이 데모에서는 끈다.
-	srv.SetKeepAlivesEnabled(false)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()

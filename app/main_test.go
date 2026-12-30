@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 )
 
@@ -37,7 +38,7 @@ func fakeServer(t *testing.T, status int) *server {
 }
 
 func TestIndex(t *testing.T) {
-	in := fakeServer(t, 200).info(context.Background())
+	in := fakeServer(t, 200).info()
 	if in.Error != "" || in.Index != 3 || in.Total != 3 {
 		t.Fatalf("3/3을 기대했지만 %d/%d (%s)", in.Index, in.Total, in.Error)
 	}
@@ -51,5 +52,52 @@ func TestForbiddenStillServes(t *testing.T) {
 	fakeServer(t, 403).routes().ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
 	if rec.Code != 200 {
 		t.Fatalf("API가 막혀도 페이지는 떠야 함: %d", rec.Code)
+	}
+}
+
+func TestPodListIsCached(t *testing.T) {
+	s := fakeServer(t, 200)
+	var calls atomic.Int32
+	next := s.client.Transport
+	s.client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return next.RoundTrip(r)
+	})
+	for range 50 {
+		s.info()
+	}
+	if calls.Load() > 2 {
+		t.Fatalf("API를 %d번 호출함", calls.Load())
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestBurst(t *testing.T) {
+	var n atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if n.Add(1)%10 == 0 {
+			w.WriteHeader(500)
+			return
+		}
+		w.Write([]byte("w-a"))
+	}))
+	defer target.Close()
+	got := burst(context.Background(), target.URL, 100)
+	if got.Hits["w-a"] != 90 || got.Failed != 10 || got.Skipped != 0 {
+		t.Fatalf("성공 90, 실패 10을 기대했지만 %+v", got)
+	}
+}
+
+func TestBurstLimit(t *testing.T) {
+	s := fakeServer(t, 200)
+	for _, q := range []string{"", "?n=0", "?n=2501"} {
+		rec := httptest.NewRecorder()
+		s.routes().ServeHTTP(rec, httptest.NewRequest("POST", "/api/burst"+q, nil))
+		if rec.Code != 400 {
+			t.Fatalf("%q: 400을 기대했지만 %d", q, rec.Code)
+		}
 	}
 }

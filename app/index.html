@@ -103,7 +103,7 @@
 </header>
 
 <div class="actions">
-  {{if .Pods}}<label class="field">초당 요청 <input id="rps" type="number" min="1" max="300" value="100"></label>
+  {{if .Pods}}<label class="field">초당 요청 <input id="rps" type="number" min="1" max="10000" value="1000"></label>
   <label class="field">시간(초) <input id="secs" type="number" min="1" max="1800" value="120"></label>
   <button id="go">트래픽 보내기</button>{{end}}
   <a class="again" href="/">다시 접속</a>
@@ -142,9 +142,10 @@
   const mine = document.querySelector('.me')?.dataset.pod;
 
   const WINDOW = 600;       // 그래프에 남기는 시간(초)
-  const MAX_INFLIGHT = 100; // 서버가 느려졌을 때 브라우저에 요청이 끝없이 쌓이지 않게 한다
+  const PARTS = 4;          // 1초 몫을 나눠 맡길 Pod 요청 수. 하나가 최대 2500번을 보낸다
+  const MAX_INFLIGHT = 8;   // 서버가 느려졌을 때 요청이 끝없이 쌓이지 않게 한다
   const samples = [];       // 1초마다 { t, rps, failed, pods, by: Map(Pod 이름 → 초당 응답 수) }
-  let run = null, inflight = 0;
+  let run = null, finished = null, inflight = 0;
   let hits = new Map(), failures = 0, lastTick = 0;
   let seq = 0, newest = 0, current = tiles.size, latest = null;
 
@@ -162,29 +163,37 @@
     return r;
   }
 
-  async function hit(owner) {
-    inflight++; owner.sent++;
+  // 실제 요청은 Pod가 클러스터 안에서 만든다. 여기서는 1초마다 몫을 나눠 Pod들에게 맡긴다.
+  async function burst(owner, n) {
+    inflight++;
     try {
-      const r = await ask();
-      hits.set(r.pod, (hits.get(r.pod) || 0) + 1);
-      owner.ok++;
-    } catch { failures++; owner.failed++; } // Pod 교체 중 끊긴 요청 등
+      const res = await fetch('/api/burst?n=' + n, { method: 'POST', signal: AbortSignal.timeout(10000) });
+      if (!res.ok) throw new Error(res.status);
+      const r = await res.json();
+      for (const pod in r.hits) {
+        hits.set(pod, (hits.get(pod) || 0) + r.hits[pod]);
+        owner.ok += r.hits[pod];
+      }
+      failures += r.failed; owner.failed += r.failed; owner.skipped += r.skipped;
+    } catch { failures += n; owner.failed += n; } // 맡은 Pod가 교체되는 중이거나 바쁨
     inflight--;
   }
 
-  // 100ms마다 그동안 보냈어야 할 만큼 보낸다. 초당 요청 수는 보내는 중에 바꿔도 바로 반영된다.
+  // 초당 요청 수는 보내는 중에 바꿔도 다음 1초부터 반영된다.
   function pump() {
-    const now = performance.now(), rps = readNumber(rpsInput);
-    run.due = Math.min(run.due + rps * (now - run.last) / 1000, rps);
-    run.last = now;
-    while (run.due >= 1 && inflight < MAX_INFLIGHT) { run.due--; hit(run); }
-    if (now >= run.end) stop();
+    if (performance.now() >= run.end) return stop();
+    const rps = readNumber(rpsInput), parts = Math.min(rps, PARTS);
+    for (let i = 0; i < parts; i++) {
+      const n = Math.floor(rps * (i + 1) / parts) - Math.floor(rps * i / parts);
+      if (inflight < MAX_INFLIGHT) burst(run, n); else run.skipped += n;
+    }
+    ask().catch(() => {});
   }
 
   function start() {
     const now = performance.now();
-    run = { last: now, end: now + readNumber(secsInput) * 1000, due: 1, sent: 0, ok: 0, failed: 0 };
-    run.timer = setInterval(pump, 100);
+    run = { end: now + readNumber(secsInput) * 1000, ok: 0, failed: 0, skipped: 0 };
+    run.timer = setInterval(pump, 1000);
     secsInput.disabled = true;
     btn.textContent = '중지';
     if (!lastTick) { lastTick = now; $('charts').hidden = false; setInterval(tick, 1000); }
@@ -193,12 +202,18 @@
 
   function stop() {
     clearInterval(run.timer);
-    const done = run;
+    finished = run; // 아직 돌아오지 않은 응답은 tick()이 이어서 센다
     run = null;
     secsInput.disabled = false;
     btn.textContent = '트래픽 보내기';
-    statusEl.textContent = '요청 ' + done.sent + '번을 보냈습니다. Pod 개수는 계속 확인합니다.';
   }
+
+  const summary = r => '응답 ' + r.ok + '번'
+    + (r.failed ? ' · 실패 ' + r.failed + '번' : '')
+    + (r.skipped ? ' · 처리가 밀려 못 보낸 요청 ' + r.skipped + '번' : '');
+
+  // 범위를 벗어난 값을 넣으면 실제로 쓰는 값으로 바꿔 보여준다.
+  for (const el of [rpsInput, secsInput]) el.onchange = () => { el.value = readNumber(el); };
 
   btn.onclick = () => run ? stop() : start();
 
@@ -218,9 +233,10 @@
     hits = new Map(); failures = 0;
     while (samples[0].t < now / 1000 - WINDOW) samples.shift();
     if (run) {
-      statusEl.textContent = Math.max(0, Math.ceil((run.end - now) / 1000)) + '초 남음 · 응답 ' + run.ok + '번'
-        + (run.failed ? ' · 실패 ' + run.failed + '번' : '')
-        + (inflight >= MAX_INFLIGHT ? ' · 응답이 밀려 설정한 속도보다 적게 보내는 중' : '');
+      statusEl.textContent = Math.max(0, Math.ceil((run.end - now) / 1000)) + '초 남음 · ' + summary(run);
+    } else if (finished) {
+      statusEl.textContent = summary(finished) + ' · Pod 개수는 계속 확인합니다.';
+      if (!inflight) finished = null;
     }
     draw();
   }
